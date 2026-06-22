@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Product Browser</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #0f172a;
+      --panel: #111827;
+      --text: #e5e7eb;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --border: #1f2937;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, system-ui, sans-serif;
+      background: linear-gradient(180deg, #020617, var(--bg));
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 2rem 1rem 3rem; }
+    h1 { margin: 0 0 0.25rem; font-size: 1.75rem; }
+    .sub { color: var(--muted); margin-bottom: 1.5rem; }
+    .toolbar {
+      display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center;
+      background: rgba(17, 24, 39, 0.8); border: 1px solid var(--border);
+      padding: 1rem; border-radius: 12px; margin-bottom: 1rem;
+    }
+    select, button {
+      background: #0b1220; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 0.55rem 0.8rem; font: inherit;
+    }
+    button { cursor: pointer; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .meta { margin-left: auto; color: var(--muted); font-size: 0.9rem; }
+    .grid { display: grid; gap: 0.75rem; }
+    .card {
+      border: 1px solid var(--border); background: rgba(17, 24, 39, 0.65);
+      border-radius: 12px; padding: 1rem; display: grid; gap: 0.35rem;
+    }
+    .name { font-weight: 600; }
+    .row { display: flex; gap: 0.75rem; flex-wrap: wrap; color: var(--muted); font-size: 0.92rem; }
+    .price { color: var(--accent); font-weight: 600; }
+    .status { color: var(--muted); padding: 2rem 0; text-align: center; }
+    .error { color: #fca5a5; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Product Browser</h1>
+    <p class="sub">Newest first · cursor pagination · category filter</p>
+
+    <div class="toolbar">
+      <label>
+        Category
+        <select id="category">
+          <option value="">All categories</option>
+        </select>
+      </label>
+      <button id="prev" disabled>Previous</button>
+      <button id="next" disabled>Next</button>
+      <span class="meta" id="meta">Loading…</span>
+    </div>
+
+    <div id="status" class="status">Loading products…</div>
+    <div id="grid" class="grid"></div>
+  </div>
+
+  <script>
+    const categoryEl = document.getElementById("category");
+    const prevBtn = document.getElementById("prev");
+    const nextBtn = document.getElementById("next");
+    const metaEl = document.getElementById("meta");
+    const statusEl = document.getElementById("status");
+    const gridEl = document.getElementById("grid");
+
+    let nextCursor = null;
+    let cursorStack = [];
+    let currentCursor = null;
+    let totalCount = null;
+
+    async function fetchJson(url) {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`Request failed: ${res.status}`);
+      return res.json();
+    }
+
+    function formatDate(value) {
+      return new Date(value).toLocaleString();
+    }
+
+    function renderProducts(payload) {
+      gridEl.innerHTML = "";
+      statusEl.textContent = "";
+      if (!payload.data.length) {
+        statusEl.textContent = "No products found.";
+        return;
+      }
+
+      for (const product of payload.data) {
+        const card = document.createElement("article");
+        card.className = "card";
+        card.innerHTML = `
+          <div class="name">${product.name}</div>
+          <div class="row">
+            <span>${product.category}</span>
+            <span class="price">$${Number(product.price).toFixed(2)}</span>
+            <span>Created ${formatDate(product.created_at)}</span>
+          </div>
+        `;
+        gridEl.appendChild(card);
+      }
+    }
+
+    async function loadCount() {
+      const params = new URLSearchParams();
+      if (categoryEl.value) params.set("category", categoryEl.value);
+      const payload = await fetchJson(`/products/count?${params}`);
+      totalCount = payload.count;
+      metaEl.textContent = `${totalCount.toLocaleString()} products`;
+    }
+
+    async function loadPage(cursor = null, { pushHistory = true } = {}) {
+      const params = new URLSearchParams({ limit: "20" });
+      if (categoryEl.value) params.set("category", categoryEl.value);
+      if (cursor) params.set("cursor", cursor);
+
+      statusEl.textContent = "Loading products…";
+      prevBtn.disabled = true;
+      nextBtn.disabled = true;
+
+      try {
+        const payload = await fetchJson(`/products?${params}`);
+        if (pushHistory && currentCursor !== null) {
+          cursorStack.push(currentCursor);
+        }
+        currentCursor = cursor;
+        nextCursor = payload.next_cursor;
+
+        renderProducts(payload);
+        prevBtn.disabled = cursorStack.length === 0;
+        nextBtn.disabled = !payload.has_more;
+
+        const pageInfo = totalCount == null ? "" : ` · showing ${payload.data.length} items`;
+        metaEl.textContent = `${(totalCount ?? 0).toLocaleString()} products${pageInfo}`;
+      } catch (err) {
+        statusEl.innerHTML = `<span class="error">${err.message}</span>`;
+      }
+    }
+
+    async function init() {
+      try {
+        const payload = await fetchJson("/categories");
+        for (const category of payload.categories) {
+          const option = document.createElement("option");
+          option.value = category;
+          option.textContent = category;
+          categoryEl.appendChild(option);
+        }
+        await loadCount();
+        await loadPage(null, { pushHistory: false });
+      } catch (err) {
+        statusEl.innerHTML = `<span class="error">${err.message}</span>`;
+      }
+    }
+
+    categoryEl.addEventListener("change", async () => {
+      cursorStack = [];
+      currentCursor = null;
+      await loadCount();
+      await loadPage(null, { pushHistory: false });
+    });
+
+    nextBtn.addEventListener("click", () => {
+      if (!nextCursor) return;
+      loadPage(nextCursor);
+    });
+
+    prevBtn.addEventListener("click", () => {
+      const previous = cursorStack.pop();
+      loadPage(previous ?? null, { pushHistory: false });
+    });
+
+    init();
+  </script>
+</body>
+</html>
